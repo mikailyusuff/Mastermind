@@ -1,0 +1,370 @@
+import tkinter as tk
+from tkinter import Frame, Label, Button
+
+from GUI.spielGUI import sprache
+from Spiellogik.Sprache import Sprache
+
+
+class SpielBrettGUI:
+    gui_zug_liste = []
+
+    farb_dict = {1: "#AA2B1D", 2: "#628141", 3: "#FFE52A", 4: "#3291B6",
+                 5: "#F79A19", 6: "#452829", 7: "#F3E8DF", 8: "black"}
+    current_row = 0
+    current_slots = []
+    buttons = []
+    rueckmeldung_buttons = []
+    steck_plaetze = 4
+
+
+    def __init__(self, parent_window, spiel, first_page):
+        self.parent_window = parent_window
+        self.spiel = spiel
+        self.first_page = first_page
+
+        #von first_page
+        self.selected_mode = first_page.get('selected_mode')
+        self.selected_role = first_page.get('selected_role')
+        self.selected_algo = first_page.get('selected_algo')
+        self.main_menu_widgets = first_page.get('main_menu_widgets', [])
+
+        self.steck_plaetze = 4 if self.selected_mode == 1 else 5
+        self.farb_dict = {
+            1: "#AA2B1D", 2: "#628141", 3: "#FFE52A", 4: "#3291B6",
+            5: "#F79A19", 6: "#452829", 7: "#F3E8DF", 8: "black"
+        }
+
+        self.current_row = 0
+        self.current_slots = [None] * self.steck_plaetze
+        self.gui_zug_liste = []
+        self.buttons = []
+        self.rueckmeldung_buttons = []
+
+        self.widgets = []
+
+    def spiel_screen(spiel):
+        global buttons, current_row, current_slots
+
+        for widget in main_menu_widgets:
+            widget.destroy()
+        main_menu_widgets.clear()
+
+        if selected_mode == 1:
+            steck_plaetze = 4
+        else:
+            steck_plaetze = 5
+            steck_plaetze = 5
+
+        # reset
+        current_row = 0
+        current_slots = [None] * steck_plaetze
+        buttons = []
+
+        # Überschriften für Spiel screens
+        if selected_mode == 1:
+            title_mode = "Superhirn"
+        else:
+            title_mode = "Super-Superhirn"
+
+        if selected_role == 1:
+            title_role = "Rater"
+        elif selected_role == 2:
+            title_role = "Codierer"
+        else:
+            title_role = "Beobachter"
+
+        title_text = f"{title_mode} - {title_role}"
+        title_label = Label(window, text=title_text,
+                            font=("Roman", 20, "bold"),
+                            bg="#EBF4DD", fg="#3B4953")
+        title_label.place(relx=0.5, rely=0.05, anchor="center")
+        main_menu_widgets.append(title_label)
+
+        # debug
+        test_btn = Button(window, text=sprache.t("test_rot"), bg="#AA2B1D", fg="white")
+        test_btn.place(relx=0.1, rely=0.1)
+
+        # farbauswahl
+        farben = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+        farben.place(relx=0.2, rely=0.3, anchor="center", width=200, height=100)
+        main_menu_widgets.append(farben)
+
+        # buttons
+        farb_liste = ["Rot", "Grün", "Gelb", "Blau", "Orange", "Braun", "Weiß", "Schwarz"]
+        farb_codes = ["#AA2B1D", "#628141", "#FFE52A", "#3291B6", "#F79A19", "#452829", "#F3E8DF", "black"]
+
+        if selected_mode == 1:
+            anzahl_farben = 6
+        else:
+            anzahl_farben = 8
+
+        for i in range(anzahl_farben):
+            row = i // (anzahl_farben // 2)
+            col = i % (anzahl_farben // 2)
+            btn = Button(farben, text=farb_liste[i], font=("Helvetica", 10),
+                         height=2, width=4, bg=farb_codes[i],
+                         command=lambda num=i + 1: farbe_waehlen(num, spiel))
+            btn.grid(row=row, column=col, padx=2, pady=2)
+
+        # brett
+        refresh_spielbrett(spiel)  # Spielbrett erstellen
+        '''brett = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+        brett_width = 50 * steck_plaetze + 40  #50px pro slot
+        brett.place(relx=0.7, rely=0.5, anchor="center", width=brett_width, height=500)
+        main_menu_widgets.append(brett)
+
+        buttons = []
+
+        for row in range(10):
+            row_buttons = []
+            for col in range(steck_plaetze):
+                btn = Button(brett, text=" ", font=("Helvetica", 10),
+                             height=2, width=3, bg="lightgray")
+                btn.grid(row=row, column=col, padx=2, pady=2)
+                row_buttons.append(btn)
+            buttons.append(row_buttons)'''
+
+        # buttons
+        control_frame = Frame(window, bg="#EBF4DD")
+        control_frame.place(relx=0.3, rely=0.85, anchor="center")
+        main_menu_widgets.append(control_frame)
+
+        delete_last = Button(control_frame, text=sprache.t("loeschen"),
+                             font=("Roman", 10), fg="#3B4953", bg="#FFE2AF",
+                             command=loesche_letzte_farbe)
+        delete_last.pack(side="left", padx=5)
+
+        delete_all = Button(control_frame, text=sprache.t("alle_loeschen"),
+                            font=("Roman", 10), fg="#3B4953", bg="#FFE2AF",
+                            command=loesche_alle_farben)
+        delete_all.pack(side="left", padx=5)
+
+        submit_button = Button(control_frame, text=sprache.t("absenden"),
+                               font=("Roman", 10), fg="white", bg="#4CAF50",
+                               state="disabled", command=lambda: submit_versuch(spiel))
+
+        submit_button.pack(side="left", padx=10)
+        main_menu_widgets.append(submit_button)
+
+        back_button = Button(window, text=sprache.t("zurück_haupt_menü"), font=("Roman", 15),
+                             fg="#3B4953", bg="#FFE2AF", command=main_menu)
+        back_button.place(relx=0.1, rely=0.9)
+        main_menu_widgets.append(back_button)
+
+    def show(self):
+        #reset all
+        self.current_row = 0
+        self.current_slots = [None] * self.steck_plaetze
+        self.gui_zug_liste = []
+
+        #titel
+        title_mode = "Superhirn" if self.selected_mode == 1 else "Super-Superhirn"
+        title_role = "Rater" if self.selected_role == 1 else "Codierer"
+        title_text = f"{title_mode} - {title_role}"
+
+        title_label = Label(self.window, text=title_text,
+                            font=("Roman", 20, "bold"),
+                            bg="#EBF4DD", fg="#3B4953")
+        title_label.place(relx=0.5, rely=0.05, anchor="center")
+        self.widgets.append(title_label)
+
+        #farbauswahl
+        farben = Frame(self.window, bg="#F7FFEA", relief="solid", bd=3)
+        farben.place(relx=0.2, rely=0.3, anchor="center", width=200, height=100)
+        self.widgets.append(farben)
+
+        # Farbbuttons
+        farb_liste = ["Rot", "Grün", "Gelb", "Blau", "Orange", "Braun", "Weiß", "Schwarz"]
+        farb_codes = ["#AA2B1D", "#628141", "#FFE52A", "#3291B6",
+                      "#F79A19", "#452829", "#F3E8DF", "black"]
+
+        anzahl_farben = 6 if self.selected_mode == 1 else 8
+
+        for i in range(anzahl_farben):
+            row = i // (anzahl_farben // 2)
+            col = i % (anzahl_farben // 2)
+            btn = Button(farben, text=farb_liste[i], font=("Helvetica", 10),
+                         height=2, width=4, bg=farb_codes[i],
+                         command=lambda num=i + 1: self.farbe_waehlen(num))
+            btn.grid(row=row, column=col, padx=2, pady=2)
+
+        self.refresh_spielbrett()
+
+        # Control Buttons
+        control_frame = Frame(self.window, bg="#EBF4DD")
+        control_frame.place(relx=0.3, rely=0.85, anchor="center")
+        self.widgets.append(control_frame)
+
+        delete_last = Button(control_frame, text=sprache.t("loeschen"),
+                             font=("Roman", 10), fg="#3B4953", bg="#FFE2AF",
+                             command=self.loesche_letzte_farbe)
+        delete_last.pack(side="left", padx=5)
+
+        delete_all = Button(control_frame, text=sprache.t("alle_loeschen"),
+                            font=("Roman", 10), fg="#3B4953", bg="#FFE2AF",
+                            command=self.loesche_alle_farben)
+        delete_all.pack(side="left", padx=5)
+
+        self.submit_button = Button(control_frame, text=sprache.t("absenden"),
+                                    font=("Roman", 10), fg="white", bg="#4CAF50",
+                                    state="disabled", command=self.submit_versuch)
+        self.submit_button.pack(side="left", padx=10)
+        self.widgets.append(self.submit_button)
+
+        back_button = Button(self.window, text=sprache.t("zurück_haupt_menü"),
+                             font=("Roman", 15), fg="#3B4953", bg="#FFE2AF",
+                             command=self.zurueck_zum_hauptmenu)
+        back_button.place(relx=0.1, rely=0.9)
+        self.widgets.append(back_button)
+
+    def farbe_waehlen(farbe_num, spiel):
+        for i in range(steck_plaetze):
+            if current_slots[i] is None:
+                current_slots[i] = farbe_num
+
+                #farbe_name = ["Rot", "Grün", "Gelb", "Blau", "Orange", "Braun", "Weiß", "Schwarz"][farbe_num - 1]
+                #farbe_code = ["#AA2B1D", "#628141", "#FFE52A", "#3291B6",
+                 #             "#F79A19", "#452829", "#F3E8DF", "black"][farbe_num - 1]
+
+                self.refresh_spielbrett(spiel)
+                # buttons[current_row][i].config(text=str(farbe_num), bg=farbe_code, fg="white", activebackground=farbe_code, activeforeground="white") #farbe der buttons updaten
+
+                if all(slot is not None for slot in current_slots):  # prüfen ob alle slots gefüllt sind
+                    # aktiviere submit button wenn alle slots gefüllt
+                    for widget in main_menu_widgets:
+                        if isinstance(widget, Button) and widget["text"] == "✓ Absenden":
+                            widget.config(state="normal")
+                            break
+                break  # nur einen slot füllen
+
+    def loesche_letzte_farbe():
+        global current_slots, buttons, current_row, steck_plaetze
+
+        for i in range(steck_plaetze - 1, -1, -1):
+            if current_slots[i] is not None:
+                current_slots[i] = None
+                buttons[current_row][i].config(text=" ", bg="lightgray", fg="black")
+
+                # deaktiviere submit
+                for widget in main_menu_widgets:
+                    if isinstance(widget, Button) and widget["text"] == "Absenden":
+                        widget.config(state="disabled")
+                        break
+                break
+
+    def loesche_alle_farben():
+        global current_slots, buttons, current_row, steck_plaetze
+
+        for i in range(steck_plaetze):
+            current_slots[i] = None
+            buttons[current_row][i].config(text=" ", bg="lightgray", fg="black")
+
+        for widget in main_menu_widgets:
+            if isinstance(widget, Button) and widget["text"] == "✓ Absenden":
+                widget.config(state="disabled")
+                break
+
+    def submit_versuch(spiel):
+        global current_row, current_slots, buttons, steck_plaetze
+
+        if not all(slot is not None for slot in current_slots):
+            return
+
+        gui_zug_liste.append(current_slots[:])
+        print(f"Versuch {current_row + 1}: {current_slots}")
+
+        # nächste reihe
+        current_row += 1
+        current_slots = [None] * steck_plaetze  # reset
+
+        refresh_spielbrett(spiel)
+
+        for widget in main_menu_widgets:
+            if isinstance(widget, Button) and widget["text"] == "Absenden":
+                widget.config(state="disabled")
+                break
+
+    def refresh_spielbrett(spiel):
+        global buttons, gui_zug_liste, rueckmeldung_buttons
+
+        if 'brett' in locals() or 'brett' in globals():
+            try:
+                brett.destroy()
+            except:
+                pass
+        if 'rueckmeldung_frame' in locals() or 'rueckmeldung_frame' in globals():
+            try:
+                rueckmeldung_frame.destroy()
+            except:
+                pass
+        # brett
+        brett = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+        brett_width = 50 * steck_plaetze + 4 * 20 + 20  # 50px pro slot, 4*20 für die Rückmeldung codes
+        brett.place(relx=0.7, rely=0.5, anchor="center", width=brett_width, height=500)
+
+        # frame für Rückmeldungen
+        rueckmeldung_frame = Frame(brett, bg="#F7FFEA", relief="solid", bd=3)
+        rueckmeldung_frame.place(relx=0.8, rely=0.5, anchor="center", width=0.4 * brett_width, height=500)
+        main_menu_widgets.append(brett)
+
+        buttons = []
+        rueckmeldung_buttons = []
+
+        for row in range(10):
+            row_buttons = []
+            rueckmeldung_row_buttons = []
+
+            for col in range(steck_plaetze):
+                bg_color_code = "lightgray"
+                btn_text = " "
+
+                if row == current_row:
+                    if current_slots[col] is not None:
+                        farbe_nummer = current_slots[col]
+                        bg_color_code = farb_dict.get(farbe_nummer, "lightgray")
+                        btn_text = str(farbe_nummer)
+                    # bg_color = spiel._alle_zuege[row].farbcode[col]
+                    # bg_color_code = None
+                elif row < len(gui_zug_liste):  # wurde die Reihe schon gespielt?
+                    zug = gui_zug_liste[row]
+                    if col < len(zug):
+                        farbe_nummer = zug[col]
+                        if farbe_nummer is not None:
+                            bg_color_code = farb_dict.get(farbe_nummer, "lightgray")
+                            btn_text = str(farbe_nummer)
+                else:
+                    bg_color_code = "lightgray"
+
+                btn = make_color_button(brett, bg_color_code, text=btn_text, row=row, col=col)
+                # btn = Button(brett, text=" ", font=("Helvetica", 10),
+                # height=2, width=3, bg=bg_color_code)
+                btn.grid(row=row, column=col, padx=2, pady=2)
+                row_buttons.append(btn)
+
+            '''else:
+                for col in range(steck_plaetze):
+                    btn = make_color_button(brett, bg_color_code, row=row, col=col)
+                    #btn = Button(brett, text=" ", font=("Helvetica", 10),
+                             #height=2, width=3, bg="lightgray")
+                    btn.grid(row=row, column=col, padx=2, pady=2)
+                    row_buttons.append(btn)'''
+            buttons.append(row_buttons)
+
+            rueckmeldung_frame_for_row = Frame(rueckmeldung_frame, bg="#F7FFEA")
+            rueckmeldung_frame_for_row.grid(row=row, column=0, pady=11)
+            r_buttons = []
+            for i in range(steck_plaetze):
+                r_btn = Label(rueckmeldung_frame_for_row, text="", width=2, height=1, bg="lightgray", relief="solid",
+                              borderwidth=1)
+                r_btn.grid(row=0, column=i, padx=1, pady=1)
+                r_buttons.append(r_btn)
+            rueckmeldung_row_buttons.append(r_buttons)
+            rueckmeldung_buttons.append(r_buttons)
+
+        # Rückmeldung-buttons
+        '''for row in range(10):
+            rueckmeldung_row_buttons = []
+            bg_color = "black"
+            rueckmeldung_btn = make_color_button(brett, bg_color, height=1, width=1)
+            btn.grid(row=row, column=col, padx=2, pady=2)'''
+

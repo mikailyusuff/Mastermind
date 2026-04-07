@@ -1,0 +1,1866 @@
+import os
+import sys
+from imaplib import Literal
+from tkinter import *
+import tkinter as tk
+from tkinter import ttk
+from PIL import ImageTk, Image
+
+from Netzwerk.RemoteCodierer import RemoteCodierer
+from Netzwerk.RemoteService import RemoteHTTPService
+from Spiellogik.RueckmeldungCode import RueckmeldungCode
+from Spiellogik.Zug import Zug
+from Spiellogik.Farbcode import Farbcode
+
+if os.name == "posix":
+    try:
+        from tkmacosx import Button as MacButton
+
+        color_buttons = True
+        print("tkmacosx")
+    except ImportError:
+        MacButton = None
+        color_buttons = False
+elif os.name == "nt":
+    MacButton = None
+    color_buttons = False
+    from tkinter import ttk  # working on windows
+else:
+    MacButton = None
+    color_buttons = False
+    print("Don't know the system")
+
+from Spiellogik.ComputerCodierer import ComputerCodierer
+from Spiellogik.MenschCodierer import MenschCodierer
+from Spiellogik.Spiel import SuperHirn, SuperSuperHirn
+from Spiellogik.MenschRater import MenschRater
+from Spiellogik.Anleitung import Anleitung
+from Spiellogik.Sprache import Sprache
+from Spiellogik.Algorithmus import KnuthAlgorithmus, SimplerAlgorithmus
+from Spiellogik.ComputerRater import ComputerRater
+from Spiellogik.Farbe import Farbe
+
+window = Tk()
+window.geometry("900x600")
+window.title("SuperHirn")
+# icon = PhotoImage(file="icon.png")
+window.configure(bg="#EBF4DD")
+
+main_menu_widgets = []
+anleitung_open = False
+anleitung_widgets = []
+
+sprache = Sprache("de")
+sprache_open = False
+sprache_widgets = []
+
+simpler_algo = SimplerAlgorithmus()
+knuth_algo = KnuthAlgorithmus()
+
+selected_mode = None
+selected_role = None
+selected_algo = None
+selected_ort = None
+remote = None
+error_label = None
+
+gui_zug_liste = []
+""" farb_nummern [1,2,3,4]
+spiel._alle_zuege --> zug-objekte mit versuch, feedback
+"""
+
+farb_dict = {1: "#AA2B1D", 2: "#628141", 3: "#FFE52A", 4: "#3291B6",
+             5: "#F79A19", 6: "#452829", 7: "#F3E8DF", 8: "black"}
+current_row = 0
+current_slots = []
+buttons = []
+rueckmeldung_buttons = []
+steck_plaetze = 4
+
+beobachter_delay = 0.2
+beobachter_left = None
+beobachter_right = None
+right_frame = None
+left_frame = None
+spiel_links = None
+spiel_rechts = None
+algo_names = {}
+
+spiel_phase = "geheimcode"
+
+zeige_geheimcode = False
+geheimcode = None
+
+control_frame = None
+
+
+def make_color_button(parent, bg_color, fg="#3B4953", text=" ", font=("Roman", 20),
+                      row=None, col=None, command=None, height=2, width=3):
+    """ Für die Farben auf dem MacOS-System.
+    Erstellt Buttons in Windows und MacOS.
+    """
+    # normale buttons
+    if MacButton is None or not color_buttons:
+        btn = Button(parent, text=text, bg=bg_color, fg="white" if bg_color != "lightgray" else "black", height=height,
+                     width=width)
+    # Mac Buttons
+    else:
+        btn = MacButton(parent,
+                        text=text,
+                        bg=bg_color,
+                        fg="white",
+                        height=40, width=40,
+                        borderless=True,
+                        focuscolor='')
+
+    if command:
+        btn.config(command=command)
+    '''if row is not None and col is not None:
+        btn.grid(row=row, column=col, padx=2, pady=2)'''
+    return btn
+
+
+def reset_alles():
+    """ Setzt alle Werte wieder zurück.
+    """
+    global anleitung_icon, sprache, selected_role, selected_mode, spiel_phase
+    global selected_algo, selected_ort, remote, current_row, current_slots
+    global buttons, rueckmeldung_buttons, zeige_geheimcode, geheimcode
+    global control_frame, spiel_links, spiel_rechts, steck_plaetze
+
+    selected_mode = None
+    selected_role = None
+    selected_algo = None
+    remote = None
+    spiel_phase = "geheimcode"
+    current_row = 0
+    current_slots = []
+    buttons = []
+    rueckmeldung_buttons = []
+    zeige_geheimcode = False
+    geheimcode = None
+    control_frame = None
+    spiel_links = None
+    spiel_rechts = None
+
+    steck_plaetze = 4
+
+
+def neues_spiel_starten():
+    global anleitung_icon, sprache, selected_role, selected_mode, spiel_phase  # bedeutet, dass die globale Variable anleitung_icon gemeint ist
+
+    reset_alles()
+    selected_role = None
+    selected_mode = None
+    spiel_phase = "geheimcode"
+
+    # clear main menu
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    # Mainframe
+    main_frame = tk.Frame(window, bg="#EBF4DD")
+    main_frame.pack(fill="both", expand=True)
+    main_menu_widgets.append(main_frame)
+
+    modus_label = Label(main_frame, text=sprache.t("choose_mode"),
+                        font=("Roman", 30, "bold"),
+                        bg="#EBF4DD", fg="#3B4953")
+    modus_label.text_key = "choose_mode"
+    modus_label.place(relx=0.5, rely=0.2, anchor="center")
+    main_menu_widgets.append(modus_label)
+
+    modus1_button = Button(main_frame, text="SuperHirn", font=("Roman", 20),
+                           fg="#3B4953", bg="#FFE2AF", command=lambda: rolle_screen(1), width=14, height=9)
+    modus1_button.place(relx=0.33, rely=0.5, anchor="center")
+    main_menu_widgets.append(modus1_button)
+
+    modus2_button = Button(main_frame, text="SuperSuperHirn", font=("Roman", 20),
+                           fg="#3B4953", bg="#FFE2AF", command=lambda: rolle_screen(2), width=14, height=9)
+    modus2_button.place(relx=0.66, rely=0.5, anchor="center")
+    main_menu_widgets.append(modus2_button)
+
+    back_button = Button(main_frame, text=sprache.t("zurück"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=main_menu)
+    back_button.place(relx=0.1, rely=0.9)
+    main_menu_widgets.append(back_button)
+
+    anleitung_icon = Button(main_frame, text="?", font=("Roman", 15),
+                            fg="#3B4953", bg="#FFE2AF", command=lambda: show_anleitung())
+    anleitung_icon.place(relx=0.9, rely=0.9)
+    main_menu_widgets.append(anleitung_icon)
+
+
+def rolle_screen(modus_num):
+    """ Zeigt den Screen, damit Spieler die Rolle auswählen kann.
+    """
+    global selected_mode, steck_plaetze, selected_role
+    selected_mode = modus_num
+
+    selected_role = None
+    selected_algo = None
+
+
+    if modus_num == 2:
+        steck_plaetze = 5
+    elif modus_num == 1:
+        steck_plaetze = 4
+
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    # Mainframe
+    main_frame = tk.Frame(window, bg="#EBF4DD")
+    main_frame.pack(fill="both", expand=True)
+    main_menu_widgets.append(main_frame)
+
+    rolle_label = Label(main_frame, text=sprache.t("rolle_auswaehlen"),
+                        font=("Roman", 30, "bold"),
+                        bg="#EBF4DD", fg="#3B4953")
+    rolle_label.place(relx=0.5, rely=0.2, anchor="center")
+    main_menu_widgets.append(rolle_label)
+
+    # links
+    rolle1_button = Button(main_frame, text=sprache.t("rater_"), font=("Roman", 20),
+                           fg="#3B4953", bg="#FFE2AF", command=lambda: set_rolle(1),
+                           width=14, height=9)
+    rolle1_button.place(relx=0.2, rely=0.5, anchor="center")
+    main_menu_widgets.append(rolle1_button)
+
+    # mitte
+    rolle2_button = Button(main_frame, text=sprache.t("codierer_"), font=("Roman", 20),
+                           fg="#3B4953", bg="#FFE2AF", command=lambda: set_rolle(2),
+                           width=14, height=9)
+    rolle2_button.place(relx=0.5, rely=0.5, anchor="center")
+    main_menu_widgets.append(rolle2_button)
+
+    # rechts
+    rolle3_button = Button(main_frame, text=sprache.t("beobachter"), font=("Roman", 20),
+                           fg="#3B4953", bg="#FFE2AF", command=lambda: set_rolle(3),
+                           width=14, height=9)
+    rolle3_button.place(relx=0.8, rely=0.5, anchor="center")
+    main_menu_widgets.append(rolle3_button)
+
+    # andere Buttons
+    back_button = Button(window, text=sprache.t("zurück"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=neues_spiel_starten)
+    back_button.place(relx=0.1, rely=0.9)
+    main_menu_widgets.append(back_button)
+
+    anleitung_icon = Button(window, text="?", font=("Roman", 15),
+                            fg="#3B4953", bg="#FFE2AF", command=lambda: show_anleitung())
+    anleitung_icon.place(relx=0.9, rely=0.9)
+    main_menu_widgets.append(anleitung_icon)
+
+
+def set_rolle(nr: int):
+    global selected_role
+    selected_role = nr
+    print(f"Rolle gesetzt: {selected_role}")
+
+    if nr == 1:  # rater
+        server_screen()
+
+    elif nr == 2:  # codierer
+        set_algo(2)
+
+    else:  # beobachter
+        set_beobachter(3)
+
+
+def start_spiel_ohne_algo(rolle_num):
+    """ Startet ein Spiel als Rater
+    """
+    global selected_mode, selected_role
+    selected_role = rolle_num
+    set_spiel()
+
+
+def set_algo(rolle_num):
+    """ Startet ein Spiel als Codierer.
+    Programm fragt nach dem Algorithmus.
+    """
+    global selected_role
+    selected_role = rolle_num
+
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    algo_label = Label(window, text=sprache.t("algorithmus_auswaehlen"),
+                       font=("Roman", 30, "bold"),
+                       bg="#EBF4DD", fg="#3B4953")
+    algo_label.place(relx=0.5, rely=0.2, anchor="center")
+    main_menu_widgets.append(algo_label)
+
+    algo1_button = Button(window, text=sprache.t("knuth_algorithmus"), font=("Roman", 20),
+                          fg="#3B4953", bg="#FFE2AF", command=lambda: start_spiel_mit_algo(1))
+    algo1_button.place(relx=0.5, rely=0.4, anchor="center")
+    main_menu_widgets.append(algo1_button)
+
+    algo2_button = Button(window, text=sprache.t("simpler_algorithmus"), font=("Roman", 20),
+                          fg="#3B4953", bg="#FFE2AF", command=lambda: start_spiel_mit_algo(2))
+    algo2_button.place(relx=0.5, rely=0.5, anchor="center")
+    main_menu_widgets.append(algo2_button)
+
+    back_button = Button(window, text=sprache.t("zurück"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=lambda: rolle_screen(rolle_num))
+    back_button.place(relx=0.1, rely=0.9)
+    main_menu_widgets.append(back_button)
+
+    anleitung_icon = Button(window, text="?", font=("Roman", 15),
+                            fg="#3B4953", bg="#FFE2AF", command=lambda: show_anleitung())
+    anleitung_icon.place(relx=0.9, rely=0.9)
+    main_menu_widgets.append(anleitung_icon)
+
+
+def server_screen():
+    """ Screen zeigt die Optionen lokal oder remote.
+    """
+    global selected_role
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    # Mainframe
+    main_frame = tk.Frame(window, bg="#EBF4DD")
+    main_frame.pack(fill="both", expand=True)
+    main_menu_widgets.append(main_frame)
+
+    connection_label = Label(window, text=sprache.t("lokal_remote"),
+                             font=("Roman", 20, "bold"),
+                             bg="#EBF4DD", fg="#3B4953")
+    connection_label.place(relx=0.5, rely=0.2, anchor="center")
+    main_menu_widgets.append(connection_label)
+
+    # lokal
+    lokal_button = Button(main_frame, text=sprache.t("lokal"), font=("Roman", 20), fg="#3B4953", bg="#FFE2AF",
+                          command=lambda: set_ort(1), relief="raised", width=14, height=9)
+    lokal_button.place(relx=0.3, rely=0.5, anchor="center")
+    main_menu_widgets.append(lokal_button)
+
+    # über Internet
+    remote_button = Button(main_frame, text="Internet", font=("Roman", 20),
+                           fg="#3B4953", bg="#FFE2AF", command=lambda: set_ort(2), width=14, height=9)
+    remote_button.place(relx=0.7, rely=0.5, anchor="center")
+    main_menu_widgets.append(remote_button)
+
+    back_button = Button(window, text=sprache.t("zurück"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=lambda: rolle_screen(selected_role))
+    back_button.place(relx=0.1, rely=0.9)
+    main_menu_widgets.append(back_button)
+
+
+def ip_port_screen():
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    entry_ip = StringVar()
+    entry_port = IntVar()
+
+    # Mainframe
+    main_frame = tk.Frame(window, bg="#EBF4DD")
+    main_frame.pack(fill="both", expand=True)
+    main_menu_widgets.append(main_frame)
+
+    # input-Feld
+    input_frame = tk.Frame(main_frame, background="#EBF4DD")
+    input_frame.place(relx=0.5, rely=0.5, anchor="center")
+    main_menu_widgets.append(input_frame)
+
+    ip_label = Label(input_frame, text="IP: ",
+                     font=("Roman", 20, "bold"),
+                     bg="#EBF4DD", fg="#3B4953")
+    ip_label.pack(side="left", pady=5)
+    main_menu_widgets.append(ip_label)
+
+    ip_entry = Entry(input_frame, font=("Roman", 20, "bold"), width=10, textvariable=entry_ip)
+    ip_entry.pack(side="left")
+    main_menu_widgets.append(ip_entry)
+
+    port_label = Label(input_frame, text="Port: ",
+                       font=("Roman", 20, "bold"),
+                       bg="#EBF4DD", fg="#3B4953")
+    port_label.pack(side="left", pady=10)
+    main_menu_widgets.append(port_label)
+
+    port_entry = Entry(input_frame, font=("Roman", 20, "bold"), width=10, textvariable=entry_port)
+    port_entry.pack(side="left")
+    main_menu_widgets.append(port_entry)
+
+    submit_button = Button(input_frame, text=sprache.t("verbinden"), fg="#3B4953", bg="#FFE2AF",
+                           font=("Roman", 13,), width=10,
+                           command=lambda: set_connection(entry_ip.get(), entry_port.get()))
+    submit_button.pack(side="left", padx=5, pady=5)
+    main_menu_widgets.append(submit_button)
+
+
+def verbindung_load_screen():
+    global verbindung_widgets
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    overlay = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+    overlay.place(relx=0.5, rely=0.5, anchor="center",
+                  width=450, height=200)
+
+    title = Label(overlay, text=sprache.t("verbindung_herstellen"),
+                  font=("Roman", 22, "bold"),
+                  bg="#F7FFEA", fg="#3B4953")
+    title.pack(pady=5)
+
+    text_frame = Frame(overlay)
+    text_frame.pack(fill="both", padx=20)
+
+    verbindung_widgets = [overlay, title, text_frame]
+
+
+# nr: 1-> lokal, 2->remote
+def set_ort(nr: int):
+    global selected_ort
+    selected_ort = nr
+    print(f"Ort gesetzt: {selected_ort}")
+
+    if nr == 1:
+        start_spiel_ohne_algo(1)
+    else:
+        ip_port_screen()
+
+
+def set_connection(ip="localhost", port=8080):
+    global remote
+
+    print(f"testing- set_connection aufgerufen mit {ip}:{port}")
+    verbindung_load_screen()
+    window.after(100, lambda: connect_and_start(ip, port))
+
+
+def connect_and_start(ip, port):
+    global remote
+
+    try:
+        print(f"testing: Versuche Verbindung zu http://{ip}:{port}...")
+        remote = RemoteHTTPService(ip, port)
+        print(f"testing: Verbindung erfolgreich zu {ip}:{port}")
+
+        for w in verbindung_widgets:
+            w.destroy()
+        verbindung_widgets.clear()
+
+        set_spiel()
+
+    except Exception as e:
+        print(f"Verbindungsfehler: {e}")
+
+
+def set_beobachter(role: int):
+    """ Screen zeigt zwei Knöpfe, um die Algorithmen als Beobachter zu bestimmten.
+    Ein Delay-Feld fragt nach Eingabe für den Beobachtermodus.
+    """
+    global selected_role, beobachter_left, beobachter_right, beobachter_delay, left_frame, right_frame
+    selected_role = role
+
+    for w in window.winfo_children():
+        w.destroy()
+
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    beobachter_right = None
+    beobachter_left = None
+
+    # Mainframe
+    main_frame = tk.Frame(window, bg="#EBF4DD")
+    main_frame.pack(fill="both", expand=True)
+    main_menu_widgets.append(main_frame)
+
+    start_button = None
+
+    def delay_speichern():
+        global beobachter_delay
+        beobachter_delay = entry_double_var.get()
+        print(f"beobachter delay gespeichert: {beobachter_delay}")
+
+    def left_algo2_speichern():
+        global beobachter_left
+        beobachter_left = 1  # Simpler Algorithmus
+        print(f"linker algo gespeichert: Simpler (1)")
+        update_beobachter_ui()
+        check_start_button()
+
+    def left_algo1_speichern():
+        global beobachter_left
+        beobachter_left = 2  # Knuth Algorithmus
+        print(f"linker algo gespeichert: Knuth (2)")
+        update_beobachter_ui()
+        check_start_button()
+
+    def right_algo2_speichern():
+        global beobachter_right
+        beobachter_right = 1  # Simpler Algorithmus
+        print(f"rechter algo gespeichert: Simpler (1)")
+        update_beobachter_ui()
+        check_start_button()
+
+    def right_algo1_speichern():
+        global beobachter_right
+        beobachter_right = 2  # Knuth Algorithmus
+        print(f"rechter algo gespeichert: Knuth (2)")
+        update_beobachter_ui()
+        check_start_button()
+
+    def check_start_button():
+        # prüft ob beide Algorithmen ausgewählt
+        if beobachter_left is not None and beobachter_right is not None:
+            if start_button:
+                start_button.config(state="normal")
+                print("Beide Algorithmen gewählt - Start-Button aktiviert")
+        else:
+            if start_button:
+                start_button.config(state="disabled")
+
+    def obs_starten():
+        if beobachter_left is None or beobachter_right is None:
+            print("FEHLER: Beide Algorithmen müssen gewählt sein!")
+            return
+
+        print(f"Beobachter-Spiel starten:")
+        print(f"  Linker Algorithmus: {beobachter_left} (1=Simpler, 2=Knuth)")
+        print(f"  Rechter Algorithmus: {beobachter_right} (1=Simpler, 2=Knuth)")
+        print(f"  Delay: {beobachter_delay}")
+        print(f"  Modus: {selected_mode} (1=SuperHirn, 2=SuperSuperHirn)")
+
+        start_beobachter_spiel()
+
+    entry_double_var = tk.DoubleVar(value=0.0)
+
+    algo_label = Label(main_frame, text=sprache.t("algorithmus_jeweilige_spielbrett"),
+                       font=("Roman", 20, "bold"),
+                       bg="#EBF4DD", fg="#3B4953")
+    algo_label.place(relx=0.5, rely=0.1, anchor="center")
+    main_menu_widgets.append(algo_label)
+
+    # linkes Spielbrett
+    left_frame = tk.Frame(main_frame, width=200, height=300, relief="raised", bd=3, bg="#fff7d0")
+    left_frame.place(relx=0.33, rely=0.5, anchor="center")
+    main_menu_widgets.append(left_frame)
+
+    left_label = Label(left_frame, text=sprache.t("linkes_spielbrett"), font=("Roman", 13, "bold"), bg="#fff7d0")
+    left_label.place(relx=0.5, rely=0.15, anchor="center")
+
+    left_algo2_button = Button(left_frame, text=sprache.t("Simpler_n"), font=("Roman", 15),
+                               fg="#3B4953", bg="#FFE2AF", command=lambda: left_algo2_speichern())
+    left_algo2_button.place(relx=0.5, rely=0.35, anchor="center")
+    main_menu_widgets.append(left_algo2_button)
+
+    left_algo_button = Button(left_frame, text=sprache.t("Knuth_n"), font=("Roman", 15),
+                              fg="#3B4953", bg="#FFE2AF", command=lambda: left_algo1_speichern())
+    left_algo_button.place(relx=0.5, rely=0.7, anchor="center")
+    main_menu_widgets.append(left_algo_button)
+
+    # rechtes Spielbrett
+    right_frame = tk.Frame(main_frame, width=200, height=300, relief="raised", bd=3, bg="#fff7d0")
+    right_frame.place(relx=0.66, rely=0.5, anchor="center")
+    main_menu_widgets.append(right_frame)
+
+    right_label = Label(right_frame, text=sprache.t("rechtes_spielbrett"), font=("Roman", 13, "bold"), bg="#fff7d0")
+    right_label.place(relx=0.5, rely=0.15, anchor="center")
+
+    right_algo2_button = Button(right_frame, text=sprache.t("Simpler_n"), font=("Roman", 15),
+                                fg="#3B4953", bg="#FFE2AF", command=lambda: right_algo2_speichern())
+    right_algo2_button.place(relx=0.5, rely=0.35, anchor="center")
+    main_menu_widgets.append(right_algo2_button)
+
+    right_algo_button = Button(right_frame, text=sprache.t("Knuth_n"), font=("Roman", 15),
+                               fg="#3B4953", bg="#FFE2AF", command=lambda: right_algo1_speichern())
+    right_algo_button.place(relx=0.5, rely=0.7, anchor="center")
+    main_menu_widgets.append(right_algo_button)
+
+    # input-Feld
+    input_frame = tk.Frame(main_frame, background="#EBF4DD")
+    input_frame.place(relx=0.5, rely=0.9, anchor="center")
+    main_menu_widgets.append(input_frame)
+
+    delay_label = Label(input_frame, text="Delay: ",
+                        font=("Roman", 20, "bold"),
+                        bg="#EBF4DD", fg="#3B4953")
+    delay_label.pack(side="left", padx=5, pady=5)
+    main_menu_widgets.append(delay_label)
+
+    delay_entry = Entry(input_frame, font=("Roman", 20, "bold"), width=10, textvariable=entry_double_var)
+    delay_entry.pack(side="left", padx=5, pady=5)
+    main_menu_widgets.append(delay_entry)
+
+    delay_button = Button(input_frame, text=sprache.t("bestaetigen"), fg="#3B4953", bg="#FFE2AF",
+                          font=("Roman", 13,), width=10, command=delay_speichern)
+    delay_button.pack(side="left", padx=5, pady=5)
+    main_menu_widgets.append(delay_button)
+
+    # Spiel starten
+    start_button = Button(window, text=sprache.t("spiel_starten"), font=("Roman", 15),
+                          fg="#3B4953", bg="#FFE2AF", command=lambda: obs_starten())
+    start_button.pack(side="right", padx=20, pady=20)
+    main_menu_widgets.append(start_button)
+
+    back_button = Button(main_frame, text=sprache.t("zurück"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=lambda: rolle_screen(3))
+    back_button.place(relx=0.1, rely=0.9)
+    main_menu_widgets.append(back_button)
+
+
+def update_beobachter_ui():
+    if left_frame is None or right_frame is None:
+        return
+
+    if beobachter_left is not None and beobachter_right is None:
+        disableChildren(left_frame)
+        enableChildren(right_frame)
+
+    elif beobachter_left is None and beobachter_right is not None:
+        disableChildren(right_frame)
+        enableChildren(left_frame)
+
+    elif beobachter_left is not None and beobachter_right is not None:
+        disableChildren(left_frame)
+        disableChildren(right_frame)
+
+
+def disableChildren(parent):
+    for child in parent.winfo_children():
+        wtype = child.winfo_class()
+        if wtype not in ('Frame', 'Labelframe', 'TFrame', 'TLabelframe', 'TSeparator'):
+            child.configure(state='disabled')
+        else:
+            disableChildren(child)
+
+
+def enableChildren(parent):
+    for child in parent.winfo_children():
+        wtype = child.winfo_class()
+        print(wtype)
+        if wtype not in ('Frame', 'Labelframe', 'TFrame', 'TLabelframe', 'TSeparator'):
+            child.configure(state='normal')
+        else:
+            enableChildren(child)
+
+
+def start_spiel_mit_algo(algo_num):
+    global selected_algo
+    selected_algo = algo_num
+    set_spiel()
+
+
+def start_beobachter_spiel():
+    global beobachter_left, beobachter_right, selected_mode, spiel_links, spiel_rechts, algo_names
+
+    if selected_mode == 1:
+        steck = 4
+        farben = 6
+        spiel = SuperHirn
+    else:
+        steck = 5
+        farben = 8
+        spiel = SuperSuperHirn
+
+    # Algorithmen
+    algo_links = SimplerAlgorithmus() if beobachter_left == 1 else KnuthAlgorithmus()
+    algo_rechts = SimplerAlgorithmus() if beobachter_right == 1 else KnuthAlgorithmus()
+
+    algo_links.initialisiere(steck, farben)
+    algo_rechts.initialisiere(steck, farben)
+
+    spiel_links = spiel(
+        steck,
+        farben,
+        ComputerCodierer(sprache, algo_links, steck, farben),
+        ComputerRater(sprache, algo_links, steck, farben),
+        Anleitung(""),
+        sprache
+    )
+
+    spiel_rechts = spiel(
+        steck,
+        farben,
+        ComputerCodierer(sprache, algo_rechts, steck, farben),
+        ComputerRater(sprache, algo_rechts, steck, farben),
+        Anleitung(""),
+        sprache
+    )
+    algo_names = {1: "Simpler Algorithmus", 2: "Knuth Algorithmus"}
+
+    beobachter_screen(spiel_links, spiel_rechts)
+    spiel_links.beendet = False
+    spiel_rechts.beendet = False
+
+    beobachter_geheimcode = spiel_links.codierer.lege_geheim_code_fest()
+    spiel_rechts.codierer.geheim_code = beobachter_geheimcode  # gleicher geheimcode für beide Spiele
+
+    beobachter_loop(spiel_links, spiel_rechts)
+
+
+def beobachter_screen(spiel_links, spiel_rechts):
+    global left_board_buttons, right_board_buttons, left_r_buttons
+    global right_r_buttons, algo_names, geheim_buttons_r, geheim_buttons_l
+
+    for w in window.winfo_children():
+        w.destroy()
+
+    container_height = 700
+    container = Frame(window, bg="#EBF4DD", height=container_height)
+    container.pack(fill="both", expand=True)
+    container.pack_propagate(True)
+
+    frame_width = 50 * spiel_links.steck_plaetz + 20 * spiel_links.steck_plaetz + 40
+    frame_height = 600
+    left_frame = Frame(container, bg="#EBF4DD", width=frame_width, height=frame_height)
+    left_frame.pack(side="left", padx=10)
+    left_frame.pack_propagate(False)
+
+    right_frame = Frame(container, bg="#EBF4DD", width=frame_width, height=frame_height)
+    right_frame.pack(side="right", padx=10)
+    right_frame.pack_propagate(False)
+
+    Label(left_frame, text=algo_names[beobachter_left], font=("Roman", 18, "bold")).pack()
+    Label(right_frame, text=algo_names[beobachter_right], font=("Roman", 18, "bold")).pack()
+
+    left_board_buttons, left_r_buttons, geheim_buttons_l = create_board(left_frame, spiel_links)
+    right_board_buttons, right_r_buttons, geheim_buttons_r = create_board(right_frame, spiel_rechts)
+
+    back_button = Button(window, text=sprache.t("zurück"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=lambda: set_beobachter(3))
+    back_button.place(relx=0.45, rely=0.91)
+    main_menu_widgets.append(back_button)
+
+
+def create_board(parent, spiel):
+    buttons = []
+
+    # debug
+    if not hasattr(spiel.codierer, 'geheim_code') or not spiel.codierer.geheim_code:
+        print("WARNUNG: Kein Geheimcode gefunden, erstelle Dummy")
+
+    # main container
+    main_container = Frame(parent, bg="#EBF4DD")
+    main_container.pack(fill="both", expand=True, pady=10)
+    main_container.pack_propagate(False)
+
+    board_width = spiel._steck_plaetz * 50
+    board_container = Frame(main_container, bg="#F7FFEA")
+    board_container.pack(side='left', fill='both', expand=True, padx=(0, 5))
+
+    board = Frame(board_container, bg="#F7FFEA", bd=3, relief="solid", width=board_width, height=560)
+    board.pack(pady=(0, 1))
+    board.pack_propagate(False)
+
+    steck = spiel.steck_plaetz
+
+    for r in range(10):
+        row = []
+        for c in range(steck):
+            b = make_color_button(board, bg_color="lightgray", height=2, width=3)
+            # b = Button(board, width=3, height=2, bg="lightgray")
+            b.grid(row=r, column=c, padx=2, pady=2)
+            row.append(b)
+        buttons.append(row)
+        board.grid_columnconfigure(c, weight=1, minsize=60)
+
+    # Rückmeldung
+    rueckmeldung_container = Frame(main_container, bg="#EBF4DD")
+    rueckmeldung_container.pack(side="right", fill="y", padx=(1, 0))
+
+    rueckmeldung_frame_width = 0.6 * board_width
+    rueckmeldung_frame = Frame(rueckmeldung_container, bg="#F7FFEA", bd=3, relief="solid",
+                               width=rueckmeldung_frame_width, height=520)
+    rueckmeldung_frame.pack(pady=7)
+    rueckmeldung_frame.pack_propagate(False)
+
+    geheimcode_frame = Frame(board_container, bg="#F7FFEA", relief="solid", bd=3)
+    geheimcode_frame.pack(side='bottom', fill='x', pady=(1, 0))
+
+    geheimcode_label = Label(geheimcode_frame, text=sprache.t("geheimcode"),
+                             font=("Roman", 10, "bold"),
+                             bg="#EBF4DD", fg="#3B4953")
+    geheimcode_label.place(relx=0.5, rely=0.1, anchor="center")
+    main_menu_widgets.append(geheimcode_frame)
+    main_menu_widgets.append(geheimcode_label)
+
+    # rückmeldung buttons
+    r_buttons = []
+    for i in range(10):
+        rueckmeldung_frame_for_row = Frame(rueckmeldung_frame, bg="#F7FFEA")
+        rueckmeldung_frame_for_row.pack(pady=5)
+        row_buttons = []
+        for j in range(steck_plaetze):
+            r_btn = Label(rueckmeldung_frame_for_row, text="", width=2, height=1, bg="lightgray", relief="solid",
+                          borderwidth=1)
+            r_btn.grid(row=0, column=j, padx=1, pady=7)
+            row_buttons.append(r_btn)
+        r_buttons.append(row_buttons)
+    # rueckmeldung_buttons.append(r_buttons)
+
+    geheimcode_buttons = []
+    for col in range(steck_plaetze):
+        geheimcode = spiel.codierer.geheim_code
+        geheimcode_btn = make_color_button(geheimcode_frame, bg_color='lightgray', text="", height=2, width=3)
+        geheimcode_btn.grid(row=0, column=col, padx=2, pady=(20, 2))
+        geheimcode_buttons.append(geheimcode_btn)
+    return buttons, r_buttons, geheimcode_buttons
+
+
+def spiel_status_beobachter(spiel_links, spiel_rechts):
+    """ Liefert Rückmeldung über Ergebnis.
+    """
+    for widget in window.winfo_children():
+        widget.destroy()
+
+    main_menu_widgets.clear()
+
+    def gewinner(spiel):
+        """ Liefert Rückmeldung für ein gewonnenes Spiel.
+        """
+        max_versuche = 10
+        letzte_rueckmeldung = spiel._alle_zuege[-1]._rueckmeldung_code if spiel._alle_zuege else None
+
+        if letzte_rueckmeldung and letzte_rueckmeldung.schwarz_anz == spiel.steck_plaetz:
+            print(sprache.t("slot") + f": {spiel.steck_plaetz}")
+            print(sprache.t("last_feedback") + f": {letzte_rueckmeldung}")
+            return sprache.t("guesser_won_in_moves", moves=len(spiel._alle_zuege))
+        elif len(spiel._alle_zuege) == max_versuche:
+            return sprache.t("coder_won")
+        else:
+            return sprache.t("invalid_state")
+
+    links_gewonnen = gewinner(spiel_links)
+    rechts_gewonnen = gewinner(spiel_rechts)
+
+    overlay = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+    overlay.place(relx=0.5, rely=0.5, anchor="center",
+                  width=650, height=300)
+
+    title = Label(overlay, text=sprache.t("spiel_beendet"),
+                  font=("Roman", 22, "bold"),
+                  bg="#F7FFEA", fg="#3B4953")
+    title.pack(pady=5)
+
+    text_frame = Frame(overlay)
+    text_frame.pack(fill="both", padx=20)
+
+    ant_label = Label(text_frame,
+                      text=sprache.t("link_recht_gewonnen", links_gewonnen={links_gewonnen},
+                                     rechts_gewonnen={rechts_gewonnen}),
+                      font=("Roman", 20), fg="#3B4953", bg="#F7FFEA",
+                      height=5,
+                      padx=10, pady=5)
+
+    ant_label.pack(side="left", fill="both", expand=True)
+
+    main_menu_widgets.append(overlay)
+    main_menu_widgets.append(text_frame)
+    main_menu_widgets.append(ant_label)
+
+    back_button = Button(window, text=sprache.t("zurück_haupt_menü"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=main_menu)
+    back_button.place(relx=0.1, rely=0.9)
+    main_menu_widgets.append(back_button)
+
+
+def beobachter_loop(spiel_links, spiel_rechts):
+    print("beobachter loop aufgerufen")
+    if spiel_links.beendet and spiel_rechts.beendet:
+        spiel_status_beobachter(spiel_links, spiel_rechts)
+        return
+
+    for spiel in (spiel_links, spiel_rechts):
+        if spiel.beendet:
+            continue
+
+        letztes_feedback = (
+            spiel._alle_zuege[-1]._rueckmeldung_code
+            if spiel._alle_zuege else None
+        )
+
+        versuch = spiel.rater.code_herausfinden(letztes_feedback)
+        feedback = spiel.codierer.bewerte_rater_versuch(versuch)
+        spiel._alle_zuege.append(Zug(versuch, feedback))
+
+        if feedback.schwarz_anz == steck_plaetze:
+            spiel.beendet = True
+
+        if len(spiel._alle_zuege) == 10:
+            spiel.beendet = True
+
+    update_boards(spiel_links, spiel_rechts)
+
+    window.after(int(beobachter_delay * 1000),
+                 lambda: beobachter_loop(spiel_links, spiel_rechts))
+
+
+def update_boards(spiel_links, spiel_rechts):
+    farbe_to_color = {
+        Farbe.ROT: "#AA2B1D",
+        Farbe.GRUEN: "#628141",
+        Farbe.GELB: "#FFE52A",
+        Farbe.BLAU: "#3291B6",
+        Farbe.ORANGE: "#F79A19",
+        Farbe.BRAUN: "#452829",
+        Farbe.WEISS: "#F3E8DF",
+        Farbe.SCHWARZ: "black"
+    }
+
+    # linkes board
+    # für buttons
+    for row, zug in enumerate(spiel_links._alle_zuege):
+        for col, farbe in enumerate(zug.farbcode):
+            left_board_buttons[row][col].configure(
+                bg=farbe_to_color[farbe],
+                fg="white",
+                activebackground=farbe_to_color[farbe],
+                activeforeground="white"
+            )
+
+        # für rueckmeldung buttons
+        if row < len(left_r_buttons):
+            if zug and zug.rueckmeldung_code:
+                feedback = zug.rueckmeldung_code
+                row_r_buttons = left_r_buttons[row]
+
+                for btn in row_r_buttons:
+                    btn.config(bg="lightgray")
+
+                # schwarz
+                for i in range(min(feedback.schwarz_anz, steck_plaetze)):
+                    row_r_buttons[i].config(bg="black")
+
+                # weiss
+                for i in range(min(feedback.weiss_anz, steck_plaetze - feedback.schwarz_anz)):
+                    idx = feedback.schwarz_anz + i
+                    if idx < len(row_r_buttons):
+                        row_r_buttons[idx].config(bg="white")
+
+    # rechtes board
+    for row, zug in enumerate(spiel_rechts._alle_zuege):
+        for col, farbe in enumerate(zug.farbcode):
+            right_board_buttons[row][col].configure(
+                bg=farbe_to_color[farbe],
+                fg="white",
+                activebackground=farbe_to_color[farbe],
+                activeforeground="white"
+            )
+        # rueckmeldung buttons
+        if row < len(right_r_buttons):
+            if zug and zug.rueckmeldung_code:
+                feedback = zug.rueckmeldung_code
+                row_r_buttons = right_r_buttons[row]
+
+                for btn in row_r_buttons:
+                    btn.config(bg="lightgray")
+
+                # schwarz
+                for i in range(min(feedback.schwarz_anz, steck_plaetze)):
+                    row_r_buttons[i].config(bg="black")
+
+                # weiss
+                for i in range(min(feedback.weiss_anz, steck_plaetze - feedback.schwarz_anz)):
+                    idx = feedback.schwarz_anz + i
+                    if idx < len(row_r_buttons):
+                        row_r_buttons[idx].config(bg="white")
+
+        # geheimcode links
+        for platz, farbe in enumerate(spiel_links.codierer.geheim_code):
+            geheim_buttons_l[platz].configure(
+                bg=farbe_to_color[farbe],
+                fg="white",
+                activebackground=farbe_to_color[farbe],
+                activeforeground="white"
+            )
+        # geheimcode rechts
+        for platz, farbe in enumerate(spiel_rechts.codierer.geheim_code):
+            geheim_buttons_r[platz].configure(
+                bg=farbe_to_color[farbe],
+                fg="white",
+                activebackground=farbe_to_color[farbe],
+                activeforeground="white"
+            )
+
+
+def set_spiel():
+    global selected_mode, selected_role, selected_algo, spiel_phase, remote, geheimcode, params
+
+
+    print("DEBUG set_spiel gestartet")
+    print(f"selected_mode: {selected_mode}")
+    print(f"selected_role: {selected_role}")
+    print(f"selected_algo: {selected_algo}")
+    print(f"DEBUG: Knuth Algorithmus vor Initialisierung:")
+    print(f"  knuth_algo.steck_plaetze = {knuth_algo.steck_plaetze}")
+    print(f"  knuth_algo.farben = {knuth_algo.farben}")
+    print(f"  knuth_algo.answer_list Länge = {len(knuth_algo.answer_list) if knuth_algo.answer_list else 0}")
+
+    print(f"Mode: {selected_mode}, Rolle: {selected_role}, Algo: {selected_algo}")
+    print(f"testing- remote: {remote}")
+
+    if selected_role is None:
+        print("FEHLER: selected_role ist None! Kein Spiel möglich.")
+        main_menu()
+        return
+    
+    if steck_plaetze == 4:
+        farben = 6
+    else:
+        farben = 8
+
+    # spielmodus
+    if selected_mode == 1:
+        params = {"steck": 4, "farben": 6, "versuche": 10, "name": "SuperHirn"}
+    else:
+        params = {"steck": 5, "farben": 8, "versuche": 10, "name": "SuperSuperHirn"}
+
+    # rolle
+    if selected_role == 1:
+        rater = MenschRater(sprache, steck_plaetze=params["steck"], farbe_anzahl=params["farben"])
+
+        if remote is not None:
+            print("DEBUG: Verwende RemoteCodierer")
+            try:
+                print(f"DEBUG: Remote-Service Typ: {type(remote)}")
+
+                codierer = RemoteCodierer(sprache, remote, params["steck"], params["farben"])
+                print("DEBUG: RemoteCodierer erfolgreich erstellt")
+                geheimcode = codierer.lege_geheim_code_fest()
+                print(f"DEBUG: Geheimcode vom Server: {geheimcode}")
+
+            except Exception as ae:
+                print(f"DEBUG: AttributeError in RemoteCodierer: {ae}")
+                print("DEBUG: Überprüfe RemoteCodierer-Klasse auf 't' Attribute")
+                # Zeige detaillierte Debug-Info
+                import traceback
+                traceback.print_exc()
+                print("DEBUG: Fallback auf ComputerCodierer")
+                codierer = ComputerCodierer(sprache, steck_plaetze=params["steck"], farbe_anzahl=params["farben"])
+        else:
+            print("DEBUG: Verwende ComputerCodierer (keine Remote-Verbindung)")
+            codierer = ComputerCodierer(sprache, steck_plaetze=params["steck"], farbe_anzahl=params["farben"])
+
+
+    elif selected_role == 2:  # codierer
+        knuth_algo.initialisiere(steck_plaetze, farben)
+        simpler_algo.initialisiere(steck_plaetze, farben)
+        spiel_phase = "geheimcode"
+        if selected_algo == 1:  # knuth
+            
+            codierer = MenschCodierer(sprache, steck_plaetze, farben)
+            rater = ComputerRater(sprache, knuth_algo, steck_plaetze, farben)
+        else:
+            
+            codierer = MenschCodierer(sprache, steck_plaetze, farben)
+            rater = ComputerRater(sprache, simpler_algo, steck_plaetze, farben)
+    else:  # beobachter
+
+        codierer = ComputerCodierer(sprache, steck_plaetze, farben)
+        rater = ComputerRater(sprache, simpler_algo, steck_plaetze, farben)
+
+    if selected_mode == 1:
+        spiel = SuperHirn(4, 6, codierer, rater, Anleitung(""), sprache)
+    else:
+        spiel = SuperSuperHirn(5, 8, codierer, rater, Anleitung(""), sprache)
+
+    print(f"Spiel gestartet: {params['name']}")
+    spiel_screen(spiel)
+
+
+def spiel_screen(spiel):
+    """ Screen zeigt Spielbrett je nach Spielmodus.
+    """
+    global buttons, current_row, current_slots, steck_plaetze, control_frame, zeige_geheimcode, geheimcode
+    global s_e, w_e, error_label  # entry für schwarz und weiss
+
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    if error_label is not None:
+        error_label.destroy()
+
+    # reset
+    current_row = 0
+    current_slots = [None] * steck_plaetze
+    buttons = []
+
+    if selected_mode == 1:
+        title_mode = "Superhirn"
+    else:
+        title_mode = "Super-Superhirn"
+
+    if selected_role == 1:
+        title_role = sprache.t("rater_")
+    elif selected_role == 2:
+        title_role = sprache.t("codierer_")
+    else:
+        title_role = sprache.t("beobachter")
+
+    title_text = f"{title_mode} - {title_role}"
+    title_label = Label(window, text=title_text,
+                        font=("Roman", 20, "bold"),
+                        bg="#EBF4DD", fg="#3B4953")
+    title_label.place(relx=0.5, rely=0.05, anchor="center")
+    main_menu_widgets.append(title_label)
+
+    control_frame = Frame(window, bg="#EBF4DD")
+    control_frame.place(relx=0.3, rely=0.85, anchor="center")
+    main_menu_widgets.append(control_frame)
+
+    if selected_role == 1:  # rater
+        geheimcode = spiel.codierer.lege_geheim_code_fest()
+        print(f"testing- geheimcode: {geheimcode}")
+        zeig_farbauswahl(spiel)
+        zeig_button(sprache.t("absenden"), lambda: submit_versuch(spiel), control_frame,
+                    pos={"side": "left", "padx": 5})
+        zeig_button(sprache.t("loeschen"), lambda: loesche_letzte_farbe(), control_frame,
+                    pos={"side": "left", "padx": 10})
+        zeig_button(sprache.t("alle_loeschen"), lambda: loesche_alle_farben(), control_frame,
+                    pos={"side": "left", "padx": 20})
+
+    elif selected_role == 2:  # codierer
+        zeige_geheimcode = True
+        if spiel_phase == "geheimcode":
+            zeig_farbauswahl(spiel)
+            zeig_button(sprache.t("geheimcode_bestaetige"), lambda: submit_geheimcode(spiel), control_frame,
+                        pos={"side": "left", "padx": 5})
+            zeig_aufforderung(sprache.t("geheimcode_waehlen"))
+        elif spiel_phase == "bewertung":
+            s_label = Label(control_frame, text=sprache.t("schwarz"))
+            s_label.pack(side="left")
+            s_e = Entry(control_frame, width=5)
+            s_e.pack(side="left")
+            w_label = Label(control_frame, text=sprache.t("weiß"))
+            w_label.pack(side="left")
+            w_e = Entry(control_frame, width=5)
+            w_e.pack(side="left")
+
+            def check_bewertung():
+                try:
+                    schwarz = int(s_e.get())
+                    weiss = int(w_e.get())
+
+                    if schwarz > steck_plaetze or (schwarz + weiss) > steck_plaetze or weiss > steck_plaetze:
+                        errorlabel = Label(window, text=sprache.t("feedback_zu_gross"),
+                                           font=("Roman", 20, "bold"),
+                                           bg="#EBF4DD", fg="#3B4953", wraplength=400)
+                        errorlabel.place(relx=0.3, rely=0.15, anchor="center")
+                        main_menu_widgets.append(errorlabel)
+                        s_e.delete(0, 'end')
+                        w_e.delete(0, 'end')
+                        s_e.focus()
+                        return
+
+                    versuch = spiel._alle_zuege[-1].farbcode
+                    if spiel.codierer.rueckmeldung_stimmt(versuch, schwarz, weiss):
+                        submit_feedback(spiel, schwarz, weiss)
+                    else:
+
+                        error_label = Label(window, text=sprache.t("falsche_bewertung"),
+                                            font=("Roman", 20, "bold"),
+                                            bg="#EBF4DD", fg="#3B4953", wraplength=400)
+                        error_label.place(relx=0.3, rely=0.15, anchor="center")
+                        main_menu_widgets.append(error_label)
+                        # messagebox.showerror('Bewertung stimmt nicht mit dem Versuch überein, ' \
+                        # 'bitte die korrekte Rückmeldung geben!')
+                        s_e.delete(0, 'end')
+                        w_e.delete(0, 'end')
+                        s_e.focus()
+                except ValueError:
+
+                    error_label = Label(window, text=sprache.t("bewertung_keine_zahl"),
+                                        font=("Roman", 20, "bold"),
+                                        bg="#EBF4DD", fg="#3B4953", wraplength=400)
+                    error_label.place(relx=0.3, rely=0.15, anchor="center")
+                    main_menu_widgets.append(error_label)
+                    s_e.delete(0, 'end')
+                    w_e.delete(0, 'end')
+                    s_e.focus()
+                finally:
+                    print("Bewertung abgeschlossen")
+
+            '''zeig_button("Bewertung schicken",
+                         lambda: submit_feedback(spiel, int(s_e.get()), int(w_e.get())),
+                        control_frame, pos={"side":"left", "padx":5})'''
+            zeig_button(sprache.t("bewertung_schicken"), check_bewertung, control_frame,
+                        pos={"side": "left", "padx": 5})
+            current_row = len(
+                spiel._alle_zuege)  # current_row setzen damit es in refresh_spielbrett() benutzt werden kann
+            refresh_spielbrett(spiel)
+
+        # ??
+        elif spiel_phase == "spielende":
+            refresh_spielbrett(spiel)
+    else:
+        pass
+    if spiel_phase in ["rater", "pc_versuch"]:
+        refresh_spielbrett(spiel)
+
+    # brett
+    refresh_spielbrett(spiel)  # Spielbrett erstellen
+
+    back_button = Button(window, text=sprache.t("zurück_haupt_menü"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=main_menu)
+    back_button.place(relx=0.1, rely=0.9)
+    main_menu_widgets.append(back_button)
+
+
+def zeig_aufforderung(aufforderung):
+    aufforderung_text = aufforderung
+    aufforderung_label = Label(window, text=aufforderung_text,
+                               font=("Roman", 20, "bold"),
+                               bg="#EBF4DD", fg="#3B4953")
+    aufforderung_label.place(relx=0.2, rely=0.15, anchor="center")
+    main_menu_widgets.append(aufforderung_label)
+
+
+def zeig_button(str, com, parent_frame, pos=None):
+    if pos is None:
+        pos = {}
+    btn = Button(parent_frame, text=str, font=("Roman", 10),
+                 fg="white", bg="#4CAF50", command=com)
+    btn.pack(**pos)
+    main_menu_widgets.append(btn)
+
+
+def zeig_farbauswahl(spiel):
+    # farbauswahl
+    if steck_plaetze == 4:
+        frame_width = 200
+    elif steck_plaetze == 5:
+        frame_width = 260
+    farben = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+    farben.place(relx=0.2, rely=0.3, anchor="center", width=frame_width, height=100)
+    main_menu_widgets.append(farben)
+
+    # buttons
+    farb_liste = sprache.t("farbe_list")
+    farb_codes = ["#AA2B1D", "#628141", "#FFE52A", "#3291B6", "#F79A19", "#452829", "#F3E8DF", "black"]
+
+    if selected_mode == 1:
+        anzahl_farben = 6
+    else:
+        anzahl_farben = 8
+
+    for i in range(anzahl_farben):
+        row = i // (anzahl_farben // 2)
+        col = i % (anzahl_farben // 2)
+        btn = Button(farben, text=farb_liste[i], font=("Helvetica", 10),
+                     height=2, width=4, bg=farb_codes[i],
+                     command=lambda num=i + 1: farbe_waehlen(num, spiel))
+        btn.grid(row=row, column=col, padx=2, pady=2)
+
+
+def farbe_waehlen(farbe_num, spiel):
+    global current_row, current_slots, buttons, steck_plaetze
+
+    for i in range(steck_plaetze):
+        if current_slots[i] is None:
+            current_slots[i] = farbe_num
+
+            refresh_spielbrett(spiel)
+            # buttons[current_row][i].config(text=str(farbe_num), bg=farbe_code, fg="white", activebackground=farbe_code, activeforeground="white") #farbe der buttons updaten
+
+            if all(slot is not None for slot in current_slots):  # prüfen ob alle slots gefüllt
+                # aktiviere submit button wenn alle slots gefüllt
+                for widget in main_menu_widgets:
+                    if isinstance(widget, Button) and widget["text"] == "Absenden":
+                        widget.config(state="normal")
+                        break
+            break  # nur einen slot füllen
+
+
+def loesche_letzte_farbe():
+    global current_slots, buttons, current_row, steck_plaetze
+
+    for i in range(steck_plaetze - 1, -1, -1):
+        if current_slots[i] is not None:
+            current_slots[i] = None
+            buttons[current_row][i].config(text=" ", bg="lightgray", fg="black")
+
+            # deaktiviere submit
+            for widget in main_menu_widgets:
+                if isinstance(widget, Button) and widget["text"] == "Absenden":
+                    widget.config(state="disabled")
+                    break
+            break
+
+
+def loesche_alle_farben():
+    global current_slots, buttons, current_row, steck_plaetze
+
+    for i in range(steck_plaetze):
+        current_slots[i] = None
+        buttons[current_row][i].config(text=" ", bg="lightgray", fg="black")
+
+    for widget in main_menu_widgets:
+        if isinstance(widget, Button) and widget["text"] == "Absenden":
+            widget.config(state="disabled")
+            break
+
+
+def submit_versuch(spiel):
+    global current_row, current_slots, buttons, steck_plaetze, spiel_phase, zeige_geheimcode
+
+    if not all(slot is not None for slot in current_slots):
+        return
+
+    try:
+        farbe_liste = [Farbe(num) for num in current_slots]
+
+        print(f"Versuch {current_row + 1}: {current_slots}")
+        print(f"Farbe-Liste: {farbe_liste}")
+
+        versuch = Farbcode(*farbe_liste)
+        print(f"Versuch: {versuch}")
+
+        # feedback vom codierer holen
+        feedback = spiel.codierer.bewerte_rater_versuch(versuch)
+        print(f"Bewertung: {feedback}, schwarz: {feedback.schwarz_anz},"
+              f"weiß: {feedback.weiss_anz}")
+
+        neuer_zug = Zug(versuch, feedback)
+        spiel._alle_zuege.append(neuer_zug)
+
+        if feedback.schwarz_anz == steck_plaetze:
+            zeige_geheimcode = True
+            spiel_phase = "spielende"
+            print("gewonnen")
+
+            spiel_status_screen(spiel, 1, 1)
+            return
+
+        if len(spiel._alle_zuege) == 10:
+            zeige_geheimcode = True
+            spiel_phase = "spielende"
+            print("verloren")
+
+            spiel_status_screen(spiel, 1, 2)
+            return
+
+    except Exception as e:
+        print(e)
+
+    current_row += 1
+    current_slots = [None] * steck_plaetze  # reset
+
+    refresh_spielbrett(spiel)
+
+    for widget in main_menu_widgets:
+        if isinstance(widget, Button) and widget["text"] == "Absenden":
+            widget.config(state="disabled")
+            break
+
+
+# Codierer Modus
+def submit_geheimcode(spiel):
+    global spiel_phase, current_slots, error_label
+
+    if error_label is not None:
+        error_label.destroy()
+
+    geheimcode_nicht_komplett = False
+    for slot in current_slots:
+        if slot is None:
+            geheimcode_nicht_komplett = True
+    if geheimcode_nicht_komplett:
+        error_label = Label(window, text=sprache.t("geheimcode_nicht_komplett"),
+                            font=("Roman", 20, "bold"),
+                            bg="#EBF4DD", fg="#3B4953", wraplength=400)
+        error_label.place(relx=0.3, rely=0.15, anchor="center")
+        main_menu_widgets.append(error_label)
+        return
+
+    if hasattr(spiel.rater, 'algorithmus'):
+        spiel.rater.algorithmus.alter_rateversuch = None
+        spiel.rater.algorithmus.schon_geratene_codes = []
+
+    # setze Geheimcode
+    farben = [Farbe(num) for num in current_slots]
+    spiel.codierer.geheim_code = Farbcode(*farben)
+    print("Geheimcode gesetzt:", spiel.codierer.geheim_code)
+
+    current_slots = [None] * len(current_slots)
+    spiel_phase = "pc_versuch"
+
+    if not hasattr(spiel.codierer, 'geheim_code') or spiel.codierer.geheim_code is None:
+        spiel_phase = "geheimcode"
+        spiel_screen(spiel)
+        return
+
+    # statt pc_macht_zug direkt zu rufen, benutze after
+    window.after(100, lambda: pc_macht_zug(spiel))
+
+
+def pc_macht_zug(spiel):
+    global current_row, current_slots, steck_plaetze, spiel_phase
+
+    letztes_feedback = None
+    if spiel._alle_zuege:
+        letzter_zug = spiel._alle_zuege[-1]
+        letztes_feedback = letzter_zug._rueckmeldung_code
+        print(f"Zug: {letzter_zug}, feedback: {letztes_feedback}")
+    else:
+        letztes_feedback = None
+        # letztes_feedback = RueckmeldungCode(0, 0, steck_plaetze)
+    versuch = spiel.rater.code_herausfinden(letztes_feedback)
+    zug = Zug(versuch, None)
+    spiel._alle_zuege.append(zug)
+    print(f"Computer-Rater Versuch: {versuch}")
+
+    # nächste reihe
+    current_row = len(spiel._alle_zuege)
+    current_slots = [None] * steck_plaetze  # reset
+
+    print("PC-Versuch:", versuch)
+
+    spiel_phase = "bewertung"
+    spiel_screen(spiel)
+
+
+def submit_feedback(spiel, schwarz, weiss):
+    global spiel_phase, s_e, w_e
+
+    feedback = RueckmeldungCode(schwarz, weiss, steck_plaetze)
+
+    # Letzten PC-Zug aktualisieren
+    letzter_zug = spiel._alle_zuege[-1]
+    letzter_zug._rueckmeldung_code = feedback
+
+    print(f"Feedback: schwarz={schwarz}, weiß={weiss}")
+
+    # entry reset
+    s_e.delete(0, "end")
+    w_e.delete(0, "end")
+
+    if feedback.schwarz_anz == steck_plaetze:
+        spiel_phase = "spielende"
+        print("verloren")
+        spiel_status_screen(spiel, 2, 2)
+        return
+        # wenn der geheimcode nicht erraten wurde
+    elif len(spiel._alle_zuege) == 10 and feedback.schwarz_anz != steck_plaetze:
+        spiel_phase = "spielende"
+        print("gewonnen")
+        spiel_status_screen(spiel, 2, 1)
+        return
+    else:
+        spiel_phase = "pc_versuch"
+        pc_macht_zug(spiel)
+
+
+# rolle 1-> rater, 2-> codierer
+# nr 1 -> gewonnen, 2 -> verloren
+def spiel_status_screen(spiel, rolle: int, nr: int):
+    for widget in window.winfo_children():
+        widget.destroy()
+
+    main_menu_widgets.clear()
+
+    if rolle == 1:
+        if nr == 1:
+            msg = sprache.t("Gewonnen")
+            txt = sprache.t("richtige_antwort_in_zuege", anzahl_zuege=len(spiel._alle_zuege))
+        else:
+            msg = sprache.t("Verloren")
+            if selected_ort != 2:
+                txt = sprache.t("richtige_antwort_war", geheim_code=spiel.codierer.geheim_code)
+            else:
+                txt = ""
+    else:  # rolle 2- codierer
+        if nr == 1:
+            msg = sprache.t("Gewonnen")
+            txt = sprache.t("nicht_erraten_codierer", geheim_code=spiel.codierer.geheim_code)
+        else:
+            msg = sprache.t("Verloren")
+            txt = sprache.t("richtige_antwort_in_zuege", anzahl_zuege=len(spiel._alle_zuege))
+
+    overlay = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+    overlay.place(relx=0.5, rely=0.5, anchor="center",
+                  width=450, height=300)
+
+    title = Label(overlay, text=msg,
+                  font=("Roman", 22, "bold"),
+                  bg="#F7FFEA", fg="#3B4953")
+    title.pack(pady=5)
+
+    text_frame = Frame(overlay)
+    text_frame.pack(fill="both", padx=20)
+
+    ant_label = Label(text_frame,
+                      text=txt,
+                      font=("Roman", 12), fg="#3B4953", bg="#F7FFEA",
+                      height=5,
+                      padx=10, pady=5)
+
+    ant_label.pack(side="left", fill="both", expand=True)
+
+    exit_button = Button(overlay, text=sprache.t("zurück_haupt_menü"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=main_menu)
+    exit_button.pack(pady=15)
+
+    main_menu_widgets.append(overlay)
+    main_menu_widgets.append(text_frame)
+    main_menu_widgets.append(ant_label)
+    main_menu_widgets.append(exit_button)
+
+
+def refresh_spielbrett(spiel):
+    """ Methode baut nach jedem Spielzug das Spielbrett neu auf.
+    """
+    global buttons, gui_zug_liste, rueckmeldung_buttons, brett
+    global spiel_phase, zeige_geheimcode, geheimcode_buttons
+
+    # brett
+    brett = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+    brett_width = 50 * steck_plaetze + steck_plaetze * 20 + 20  # 50px pro slot, 4*20 für die Rückmeldung codes
+    brett.place(relx=0.7, rely=0.5, anchor="center", width=brett_width, height=520)
+
+    main_menu_widgets.append(brett)
+
+    rueckmeldung_frame_width = 0.4 * brett_width
+    rueckmeldung_frame = Frame(brett, bg="#F7FFEA", relief="solid", bd=3)
+    rueckmeldung_frame.place(relx=0.8, rely=0.5, anchor="center", width=rueckmeldung_frame_width, height=520)
+
+    main_menu_widgets.append(rueckmeldung_frame)
+
+    geheimcode_frame = Frame(brett, bg="#F7FFEA", relief="solid", bd=3)
+    geheimcode_frame.place(relx=-0.01, rely=1.01, anchor="sw", width=brett_width - rueckmeldung_frame_width, height=70)
+
+    geheimcode_label = Label(geheimcode_frame, text=sprache.t("geheimcode"),
+                             font=("Roman", 10, "bold"),
+                             bg="#EBF4DD", fg="#3B4953")
+    geheimcode_label.place(relx=0.5, rely=0.1, anchor="center")
+    main_menu_widgets.append(geheimcode_frame)
+    main_menu_widgets.append(geheimcode_label)
+
+    buttons = []
+    rueckmeldung_buttons = []
+    geheimcode_buttons = []
+
+    alle_zuege = spiel._alle_zuege  # zug-objekte
+
+    for row in range(10):
+        row_buttons = []
+
+        for col in range(steck_plaetze):
+            bg_color_code = "lightgray"
+            btn_text = ""
+
+            if row == current_row:
+                if current_slots[col] is not None:
+                    farbe_nummer = current_slots[col]
+                    bg_color_code = farb_dict.get(farbe_nummer, "lightgray")
+                    btn_text = str(farbe_nummer)
+            elif row < len(alle_zuege):
+                zug = alle_zuege[row]
+                if zug and zug.farbcode:
+                    farbe_objekte = zug.farbcode.code
+                    if col < len(farbe_objekte):
+                        farbe_obj = farbe_objekte[col]
+                        if farbe_obj is not None:
+                            farbe_nummer = farbe_obj.value
+                            bg_color_code = farb_dict.get(farbe_nummer, "lightgray")
+                            btn_text = str(farbe_nummer)
+            else:
+                bg_color_code = "lightgray"
+
+            btn = make_color_button(brett, bg_color=bg_color_code, text=btn_text, row=row, col=col)
+            btn.grid(row=row, column=col, padx=2, pady=2)
+            row_buttons.append(btn)
+
+        buttons.append(row_buttons)
+
+        rueckmeldung_frame_for_row = Frame(rueckmeldung_frame, bg="#F7FFEA")
+        rueckmeldung_frame_for_row.grid(row=row, column=0, pady=11)
+        r_buttons = []
+
+        for i in range(steck_plaetze):
+            r_btn = Label(rueckmeldung_frame_for_row, text="", width=2, height=1, bg="lightgray", relief="solid",
+                          borderwidth=1)
+            r_btn.grid(row=0, column=i, padx=1, pady=1)
+            r_buttons.append(r_btn)
+
+        rueckmeldung_buttons.append(r_buttons)
+
+        if row < len(alle_zuege):
+            zug = alle_zuege[row]
+            if zug and zug.rueckmeldung_code:
+                feedback = zug.rueckmeldung_code
+
+                # schwarz
+                for i in range(min(feedback.schwarz_anz, steck_plaetze)):
+                    r_buttons[i].config(bg="black")
+
+                # weiss
+                for i in range(min(feedback.weiss_anz, steck_plaetze - feedback.schwarz_anz)):
+                    idx = feedback.schwarz_anz + i
+                    if idx < len(r_buttons):
+                        r_buttons[idx].config(bg="white")
+    # geheimcode buttons
+    for col in range(steck_plaetze):
+        geheimcode = spiel.codierer.geheim_code
+        if geheimcode and geheimcode.code:
+            farbe = geheimcode.code[col]
+            farbe_nummer = farbe.value
+
+            if spiel._alle_zuege == 10 or selected_role == 2:
+                bg_color_code = farb_dict.get(farbe_nummer, "lightgray")
+                btn_text = str(farbe_nummer)
+            else:
+                bg_color_code = 'lightgray'
+                btn_text = None
+        geheimcode_btn = make_color_button(geheimcode_frame, bg_color=bg_color_code, text=btn_text, height=2, width=3)
+        geheimcode_btn.grid(row=0, column=col, padx=2, pady=(20, 2))
+        geheimcode_buttons.append(geheimcode_btn)
+
+
+def spielen():
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+
+def sprache_aendern():
+    print("sprachauswahl...")
+    global sprache_open, sprache_widgets
+
+    if sprache_open:
+        return  # sprachauswahl offen
+
+    sprache_open = True
+
+    sprachauswahl = Frame(window, bg="#EBF4DD", relief="solid", bd=3)
+    sprachauswahl.place(relx=0.5, rely=0.5, anchor="center",
+                        width=500, height=450)
+
+    title = Label(sprachauswahl, text=sprache.t("Sprachauswahl"),
+                  font=("Roman", 18, "bold"),
+                  bg="#F7FFEA", fg="#3B4953")
+    title.pack(side="top", anchor="center")
+
+    de_button = Button(sprachauswahl, text=sprache.t("Deutsch"), font=("Roman", 18, "bold"),
+                       fg="#3B4953", bg="#FFE2AF", command=sprache_de)
+    de_button.pack(side="top", anchor="center", pady=10)
+
+    en_button = Button(sprachauswahl, text=sprache.t("English"), font=("Roman", 18, "bold"),
+                       fg="#3B4953", bg="#FFE2AF", command=sprache_en)
+    en_button.pack(side="top", anchor="center")
+
+    exit_button = Button(sprachauswahl, text=sprache.t("zurück"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=sprache_close)
+    exit_button.pack(pady=20)
+
+    sprache_widgets = [sprachauswahl, title, exit_button]
+
+
+def sprache_de():
+    global sprache
+    print("deutsch...")
+    sprache.lang = "de"
+    update_language()
+    sprache_close()
+
+
+def sprache_en():
+    global sprache
+    print("english...")
+    sprache.lang = "en"
+    update_language()
+    sprache_close()
+
+
+def update_language():
+    for widget in main_menu_widgets:
+        if isinstance(widget, Label) or isinstance(widget, Button):
+            text_key = getattr(widget, "text_key", None)
+            if text_key:
+                widget.config(text=sprache.t(text_key))
+
+
+def sprache_close():
+    global sprache_open, sprache_widgets
+
+    if not sprache_open:
+        return
+
+    for widget in sprache_widgets:
+        widget.destroy()
+
+    for widget in window.winfo_children():
+        if isinstance(widget, Button):
+            widget.config(state="normal")
+
+    sprache_open = False
+    sprache_widgets = []
+
+
+def show_anleitung():
+    print("anleitung...")
+    global anleitung_open, anleitung_widgets
+
+    if anleitung_open:
+        return  # anleitung offen
+
+    anleitung_open = True
+
+    overlay = Frame(window, bg="#F7FFEA", relief="solid", bd=3)
+    overlay.place(relx=0.5, rely=0.5, anchor="center",
+                  width=500, height=450)
+
+    title = Label(overlay, text="Anleitung",
+                  font=("Roman", 18, "bold"),
+                  bg="#F7FFEA", fg="#3B4953")
+    title.pack(pady=15)
+    if sprache.lang == "de":
+        file_name = "spielregeln_de.txt"
+    elif sprache.lang == "en":
+        file_name = "spielregeln_en.txt"
+
+    try:
+        with open(file_name, "r", encoding="utf-8") as f:
+            anleitung_text = f.read()
+    except:
+        anleitung_text = sprache.t("keine_anleitung")
+
+    text_frame = Frame(overlay, bg="white")
+    text_frame.pack(fill="both", expand=True, padx=20, pady=10)
+
+    scrollbar = Scrollbar(text_frame)
+    scrollbar.pack(side="right", fill="y")
+
+    text_widget = Text(text_frame,
+                       wrap="word",
+                       font=("Roman", 12),
+                       bg="white", fg="#3B4953",
+                       height=15,
+                       yscrollcommand=scrollbar.set,
+                       padx=10, pady=10)
+
+    text_widget.pack(side="left", fill="both", expand=True)
+    scrollbar.config(command=text_widget.yview)
+
+    text_widget.insert("end", anleitung_text)
+    text_widget.config(state="disabled")
+
+    exit_button = Button(overlay, text=sprache.t("zurück"), font=("Roman", 15),
+                         fg="#3B4953", bg="#FFE2AF", command=close_anleitung)
+    exit_button.pack(pady=20)
+
+    anleitung_widgets = [overlay, title, text_frame,
+                         scrollbar, text_widget, exit_button]
+
+
+def close_anleitung():
+    global anleitung_open, anleitung_widgets
+
+    if not anleitung_open:
+        return
+
+    for widget in anleitung_widgets:
+        widget.destroy()
+
+    for widget in window.winfo_children():
+        if isinstance(widget, Button):
+            widget.config(state="normal")
+
+    anleitung_open = False
+    anleitung_widgets = []
+
+
+def main_menu():
+    """ Screen zeigt Startmenü mit verschiedenen Knöpfen.
+    """
+    global anleitung_button, sprache_button, spiel_phase, selected_role, selected_mode, remote, spiel_links, spiel_rechts
+
+    reset_alles()
+    spiel_phase = "geheimcode"
+
+    selected_role = None
+    selected_mode = None
+    remote = None
+    spiel_links = None
+    spiel_rechts = None
+    zeige_geheimcode = False
+    steck_plaetze = 4
+    #anzahl_farben = 6
+
+    # clear widgets
+    for widget in main_menu_widgets:
+        widget.destroy()
+    main_menu_widgets.clear()
+
+    # Mainframe
+    main_frame = tk.Frame(window, bg="#EBF4DD")
+    main_frame.pack(fill="both", expand=True)
+    main_menu_widgets.append(main_frame)
+
+    welcome_label = Label(main_frame, text=sprache.t("willkommen"), font=("Roman", 40, "bold"),
+                          bg="#EBF4DD", fg="#3B4953")
+    welcome_label.text_key = "willkommen"
+    neues_spiel_button = Button(main_frame, text=sprache.t("neue_spiel_starten"),
+                                command=neues_spiel_starten,
+                                font=("Roman", 20),
+                                fg="#3B4953",
+                                bg="#FFE2AF",
+                                activeforeground="#3B4953",
+                                activebackground="#FFE2AF"
+                                )
+    neues_spiel_button.text_key = "neue_spiel_starten"
+    anleitung_button = Button(main_frame, text=sprache.t("Anleitung"),
+                              command=show_anleitung,
+                              font=("Roman", 20),
+                              fg="#3B4953",
+                              bg="#FFE2AF",
+                              activeforeground="#3B4953",
+                              activebackground="#FFE2AF"
+                              )
+    anleitung_button.text_key = "Anleitung"
+    sprache_button = Button(main_frame, text=sprache.t("sprache"),
+                            command=sprache_aendern,
+                            font=("Roman", 20),
+                            fg="#3B4953",
+                            bg="#FFE2AF",
+                            activeforeground="#3B4953",
+                            activebackground="#FFE2AF"
+                            )
+    sprache_button.text_key = "sprache"
+    close_button = Button(main_frame, text=sprache.t("beenden"),
+                          command=window.destroy,
+                          font=("Roman", 20),
+                          fg="#3B4953",
+                          bg="#FFE2AF",
+                          activeforeground="#3B4953",
+                          activebackground="#FFE2AF"
+                          )
+    close_button.text_key = "beenden"
+    menu_board = Image.open("./images/main_menu_board.png")
+    menu_board_resized = menu_board.resize((600, 350))
+    menu_board = ImageTk.PhotoImage(menu_board_resized)
+
+    menu_board_label = Label(main_frame, image=menu_board)
+    menu_board_label.image = menu_board
+    menu_board_label.place(relx=0.67, rely=0.71, anchor="center")
+
+    welcome_label.place(relx=0.1, rely=0.1)
+    neues_spiel_button.place(relx=0.1, rely=0.3)
+    anleitung_button.place(relx=0.1, rely=0.42)
+    sprache_button.place(relx=0.1, rely=0.54)
+    close_button.place(relx=0.1, rely=0.66)
+
+    main_menu_widgets.append(welcome_label)
+    main_menu_widgets.append(neues_spiel_button)
+    main_menu_widgets.append(anleitung_button)
+    main_menu_widgets.append(close_button)
+    main_menu_widgets.append(sprache_button)
+
+
+main_menu()
+window.mainloop()
